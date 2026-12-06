@@ -1,0 +1,23 @@
+appId: com.vetcompanion.desktop
+productName: Vet Companion
+directories:
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: node_modules/sql.js/dist/sql-wasm.wasm
+    to: sql-wasm.wasm
+  - from: data
+    to: data
+asar: true
+win:
+  target:
+    - nsis
+    - portable
+  artifactName: Vet-Companion-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
