@@ -52,6 +52,8 @@ function createDraft(): HistoryDetail {
     sourceFile: '',
     issueCount: 0,
     followUpCount: 0,
+    archivedAt: '',
+    archiveReason: '',
     patient: {
       id: '',
       tutorId: '',
@@ -156,6 +158,17 @@ export default function App(): JSX.Element {
     const timer = window.setTimeout(() => setToast(null), 4200)
     return () => window.clearTimeout(timer)
   }, [toast])
+
+  const refreshProfiles = async (): Promise<void> => {
+    if (patientProfile) {
+      const updated = await window.vet.getPatientProfile(patientProfile.patient.id)
+      if (updated) setPatientProfile(updated)
+    }
+    if (tutorProfile) {
+      const updated = await window.vet.getTutorProfile(tutorProfile.tutor.id)
+      if (updated) setTutorProfile(updated)
+    }
+  }
 
   const openHistory = async (id: string): Promise<void> => {
     setDetailLoading(true)
@@ -265,21 +278,63 @@ export default function App(): JSX.Element {
       setViewStack((stack) => stack.slice(0, -1))
       setView({ name: 'detail', id: result.history.id })
       await refreshAll()
-
-      if (patientProfile) {
-        const updated = await window.vet.getPatientProfile(patientProfile.patient.id)
-        if (updated) setPatientProfile(updated)
-      }
-      if (tutorProfile) {
-        const updated = await window.vet.getTutorProfile(tutorProfile.tutor.id)
-        if (updated) setTutorProfile(updated)
-      }
+      await refreshProfiles()
 
       setToast(
         isNew
           ? 'Historia clínica creada correctamente.'
           : 'Historia clínica actualizada correctamente.'
       )
+    } catch (nextError) {
+      setError(errorMessage(nextError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRestoreRevision = async (revisionId: string): Promise<void> => {
+    if (!selected) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await window.vet.restoreHistoryRevision(selected.id, revisionId)
+      setSelected(result.history)
+      await refreshAll()
+      await refreshProfiles()
+      setToast('Versión restaurada correctamente.')
+    } catch (nextError) {
+      setError(errorMessage(nextError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleArchive = async (reason: string): Promise<void> => {
+    if (!selected) return
+    setBusy(true)
+    setError(null)
+    try {
+      await window.vet.archiveHistory(selected.id, reason)
+      await refreshAll()
+      await refreshProfiles()
+      setToast('Historia archivada. Puedes recuperarla desde el filtro «Archivadas».')
+      goBack()
+    } catch (nextError) {
+      setError(errorMessage(nextError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleUnarchive = async (id: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const restored = await window.vet.unarchiveHistory(id)
+      if (selected?.id === id) setSelected(restored)
+      await refreshAll()
+      await refreshProfiles()
+      setToast('Historia restaurada del archivo.')
     } catch (nextError) {
       setError(errorMessage(nextError))
     } finally {
@@ -430,17 +485,22 @@ export default function App(): JSX.Element {
               onNew={openNewHistory}
               onImport={() => void handleImport()}
               onOpenImport={() => setView({ name: 'import' })}
+              onUnarchive={(id) => void handleUnarchive(id)}
             />
           )}
 
           {view.name === 'detail' && selected && (
             <HistoryDetailView
               history={selected}
+              busy={busy}
               onBack={goBack}
               onEdit={() => void openEditor(selected.id)}
               onOpenOriginal={() => void handleOpenOriginal(selected)}
               onOpenPatient={() => void openPatientProfile(selected.patient.id)}
               onOpenTutor={() => void openTutorProfile(selected.tutor.id)}
+              onArchive={(reason) => void handleArchive(reason)}
+              onUnarchive={() => void handleUnarchive(selected.id)}
+              onRestoreRevision={(revisionId) => void handleRestoreRevision(revisionId)}
             />
           )}
 

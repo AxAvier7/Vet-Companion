@@ -1,6 +1,8 @@
-import type { JSX } from 'react'
+import { useState, type JSX } from 'react'
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   CalendarDays,
   CheckCircle2,
@@ -8,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   History,
+  Loader2,
   PawPrint,
   Pencil,
   Phone,
@@ -26,14 +29,19 @@ import {
   speciesClass
 } from '../utils/format'
 import { Badge } from './Badge'
+import { HistoryRevisions } from './HistoryRevisions'
 
 interface HistoryDetailViewProps {
   history: HistoryDetail
+  busy: boolean
   onBack: () => void
   onEdit: () => void
   onOpenOriginal: () => void
   onOpenPatient: () => void
   onOpenTutor: () => void
+  onArchive: (reason: string) => void
+  onUnarchive: () => void
+  onRestoreRevision: (revisionId: string) => void
 }
 
 function valueFor(history: HistoryDetail, key: string, type: string): string {
@@ -61,13 +69,20 @@ function FieldValue({
 
 export function HistoryDetailView({
   history,
+  busy,
   onBack,
   onEdit,
   onOpenOriginal,
   onOpenPatient,
-  onOpenTutor
+  onOpenTutor,
+  onArchive,
+  onUnarchive,
+  onRestoreRevision
 }: HistoryDetailViewProps): JSX.Element {
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveReason, setArchiveReason] = useState('')
   const unresolvedIssues = history.issues.filter((issue) => !issue.resolved)
+  const isArchived = Boolean(history.archivedAt)
   const infoCards = [
     { label: 'Fecha de registro', value: displayDate(history.recordDate), icon: CalendarDays },
     {
@@ -129,12 +144,86 @@ export function HistoryDetailView({
               Abrir original
             </button>
           )}
-          <button className="button button-primary" onClick={onEdit}>
-            <Pencil size={16} />
-            Editar historia
-          </button>
+          {isArchived ? (
+            <button className="button button-primary" onClick={onUnarchive} disabled={busy}>
+              {busy ? <Loader2 className="spin" size={16} /> : <ArchiveRestore size={16} />}
+              Restaurar del archivo
+            </button>
+          ) : (
+            <>
+              <button className="button button-primary" onClick={onEdit}>
+                <Pencil size={16} />
+                Editar historia
+              </button>
+              <button
+                className="button button-ghost button-danger"
+                onClick={() => setArchiveOpen((open) => !open)}
+                disabled={busy}
+              >
+                <Archive size={16} />
+                Archivar
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {isArchived && (
+        <div className="archive-banner">
+          <Archive size={20} />
+          <div>
+            <strong>Esta historia está archivada</strong>
+            <p>
+              Archivada el {formatDateTime(history.archivedAt)}
+              {history.archiveReason ? ` · ${history.archiveReason}` : ''}. Restáurala para
+              poder editarla o registrar cambios.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {archiveOpen && !isArchived && (
+        <div className="archive-confirm">
+          <div>
+            <strong>Archivar esta historia</strong>
+            <p>
+              Dejará de aparecer en el listado y en las fichas de paciente y tutor. Podrás
+              recuperarla desde el filtro «Archivadas».
+            </p>
+          </div>
+          <input
+            className="archive-reason"
+            value={archiveReason}
+            onChange={(event) => setArchiveReason(event.target.value)}
+            placeholder="Motivo del archivo (opcional)"
+            aria-label="Motivo del archivo"
+          />
+          <div className="archive-confirm-actions">
+            <button
+              className="button button-secondary"
+              onClick={() => {
+                setArchiveOpen(false)
+                setArchiveReason('')
+              }}
+              disabled={busy}
+            >
+              Cancelar
+            </button>
+            <button
+              className="button button-primary"
+              onClick={() => {
+                onArchive(archiveReason.trim())
+                setArchiveOpen(false)
+                setArchiveReason('')
+              }}
+              disabled={busy}
+            >
+              {busy ? <Loader2 className="spin" size={16} /> : <Archive size={16} />}
+              Archivar historia
+            </button>
+          </div>
+        </div>
+      )}
 
       {unresolvedIssues.length > 0 && (
         <div className="issue-banner">
@@ -310,6 +399,14 @@ export function HistoryDetailView({
           </div>
         </article>
       )}
+
+      <HistoryRevisions
+        historyId={history.id}
+        updatedAt={history.updatedAt}
+        archived={isArchived}
+        busy={busy}
+        onRestore={onRestoreRevision}
+      />
 
       <footer className="detail-footer">
         <span>Creada: {formatDateTime(history.createdAt)}</span>

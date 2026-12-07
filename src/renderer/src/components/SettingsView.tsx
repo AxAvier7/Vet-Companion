@@ -119,6 +119,16 @@ export function SettingsView({
               </div>
               <span className="settings-tag">SQLite</span>
             </div>
+            <div className="settings-row">
+              <div>
+                <strong>Historias clínicas</strong>
+                <code>
+                  {status?.totalHistories ?? 0} activas · {status?.archivedHistories ?? 0}{' '}
+                  archivadas
+                </code>
+              </div>
+              <span className="settings-tag">Archivo local</span>
+            </div>
             {status?.lastImport && (
               <div className="settings-row">
                 <div>

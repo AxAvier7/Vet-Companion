@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS histories (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   deleted_at TEXT,
+  archive_reason TEXT NOT NULL DEFAULT '',
   FOREIGN KEY(patient_id) REFERENCES patients(id)
 );
 CREATE INDEX IF NOT EXISTS idx_histories_date ON histories(record_date);
@@ -139,6 +140,8 @@ CREATE TABLE IF NOT EXISTS import_runs (
 CREATE TABLE IF NOT EXISTS revisions (
   id TEXT PRIMARY KEY,
   history_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'edit',
+  note TEXT NOT NULL DEFAULT '',
   snapshot_json TEXT NOT NULL,
   created_at TEXT NOT NULL,
   FOREIGN KEY(history_id) REFERENCES histories(id) ON DELETE CASCADE
@@ -150,6 +153,39 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 `
+
+function tableColumns(db: SqlJsDatabase, table: string): Set<string> {
+  const statement = db.prepare(`PRAGMA table_info(${table})`)
+  const columns = new Set<string>()
+  try {
+    while (statement.step()) {
+      const row = statement.getAsObject() as { name?: string }
+      if (row.name) columns.add(String(row.name))
+    }
+  } finally {
+    statement.free()
+  }
+  return columns
+}
+
+function ensureColumn(
+  db: SqlJsDatabase,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  if (tableColumns(db, table).has(column)) return
+  db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+}
+
+// Las bases creadas con versiones anteriores no reciben las columnas nuevas
+// mediante CREATE TABLE IF NOT EXISTS, así que se añaden aquí de forma segura.
+function applyMigrations(db: SqlJsDatabase): void {
+  ensureColumn(db, 'histories', 'deleted_at', 'TEXT')
+  ensureColumn(db, 'histories', 'archive_reason', "TEXT NOT NULL DEFAULT ''")
+  ensureColumn(db, 'revisions', 'kind', "TEXT NOT NULL DEFAULT 'edit'")
+  ensureColumn(db, 'revisions', 'note', "TEXT NOT NULL DEFAULT ''")
+}
 
 export class AppDatabase {
   readonly dbPath: string
@@ -172,6 +208,7 @@ export class AppDatabase {
     const existing = fs.existsSync(dbPath) ? new Uint8Array(fs.readFileSync(dbPath)) : null
     const db = existing ? new SQL.Database(existing) : new SQL.Database()
     db.run(SCHEMA)
+    applyMigrations(db)
     const instance = new AppDatabase(db, dbPath)
     instance.save()
     return instance

@@ -4,7 +4,7 @@ Aplicación de escritorio para consultar, revisar y crear historias clínicas ve
 
 ## Estado actual
 
-Fases 1, 2 y 3 implementadas:
+Fases 1, 2, 3 y 4 implementadas:
 
 - Base técnica Electron + React + TypeScript + Vite.
 - Importación de los 43 documentos DOCX de `data/`.
@@ -15,6 +15,10 @@ Fases 1, 2 y 3 implementadas:
 - Ficha de tutor con sus datos de contacto, todos sus pacientes y todas sus consultas.
 - Navegación entre historia, paciente y tutor conservando el recorrido de vuelta.
 - Edición completa de historias existentes con revisión del estado anterior.
+- Historial de revisiones por historia: qué cambió en cada guardado, comparación campo a campo y restauración de una versión anterior.
+- Trazabilidad de creación, edición, resolución de incidencias, archivado y desarchivado.
+- Archivado y restauración de historias, con filtro independiente para las archivadas.
+- Protección contra duplicados al editar: no se puede renombrar un tutor o paciente hacia una identidad que ya exista.
 - Creación de historias nuevas con número automático `INICIALES-ESPECIE-SECUENCIA-AÑO`, editable, y creación de una consulta nueva desde la ficha del paciente.
 - Control de incidencias de importación y pantalla de revisión.
 - Copias de seguridad y apertura de la carpeta de datos.
@@ -56,7 +60,7 @@ La primera vez que se abre la aplicación, si la base está vacía, importa auto
 
 ```bash
 npm run typecheck     # TypeScript de main, preload, renderer y scripts
-npm test              # Pruebas unitarias de normalización y del parser
+npm test              # Pruebas unitarias de normalización, parser y diferencias entre revisiones
 npm run import:check  # Importa los 43 DOCX en una base temporal y valida el resultado
 npm run build         # Compila main, preload y renderer
 ```
@@ -71,6 +75,9 @@ npm run build         # Compila main, preload y renderer
 - Edición de una historia con incidencias: se resuelven, se crea una revisión y la búsqueda se actualiza.
 - Filtros por paciente, tutor, pronóstico y presencia de seguimientos.
 - Fichas de paciente y tutor con el recuento de consultas, seguimientos y pacientes.
+- Revisiones con detalle de cambios y restauración del estado anterior.
+- Archivado, exclusión del listado activo, restauración y bloqueo de edición mientras está archivada.
+- Bloqueo de tutores y pacientes duplicados al editar.
 
 La importación está pensada para incorporar documentos nuevos. Si un archivo ya fue importado se omite, de modo que volver a importar nunca sobrescribe historias editadas en la aplicación.
 
@@ -139,18 +146,19 @@ src/
       parser.ts              # interpretación de la plantilla clínica
       importer.ts            # importación, división de documentos e incidencias
     repositories/
-      histories.ts           # consultas, edición y creación de historias
+      histories.ts           # consultas, edición, creación, revisiones y archivo
   preload/
     index.ts                 # API tipada expuesta al renderer
   renderer/
     src/
       App.tsx                # navegación y estado principal
-      components/            # listado, detalle, fichas, editor, importación, ajustes
+      components/            # listado, detalle, fichas, revisiones, editor, importación, ajustes
       styles.css             # estilos de la interfaz
   shared/
     types.ts                 # tipos compartidos
     schema.ts                # secciones, campos y alias de la plantilla
     normalize.ts             # normalización de fechas, especies, sexo, etc.
+    revisionDiff.ts          # comparación de dos versiones de una historia
 scripts/
   import-check.ts            # verificación automática de la importación
 ```
@@ -160,13 +168,15 @@ scripts/
 - La identidad de un paciente es `tutor + nombre + especie`, porque puede haber mascotas con el mismo nombre en tutores distintos.
 - El número de historia visible puede repetirse; el identificador interno es un UUID.
 - Las fechas se guardan en ISO (`YYYY-MM-DD`) y se muestran en formato `dd/mm/aaaa`.
-- Las incidencias de importación se marcan como resueltas al guardar la historia.
-- Cada edición guarda una revisión con el estado anterior en la tabla `revisions`.
+- Las incidencias de importación se marcan como resueltas al guardar la historia y ese cambio queda reflejado en la revisión.
+- Cada edición, restauración, archivado o desarchivado guarda una revisión en la tabla `revisions` con el estado anterior completo.
+- Archivar es un borrado lógico: la historia deja de aparecer en listados y fichas, pero se conserva y puede restaurarse.
+- Al editar, el tutor y el paciente se actualizan como entidades compartidas. Si el nombre nuevo coincide con otra entidad existente se bloquea el guardado para evitar fusiones silenciosas.
+- La restauración de una revisión también restaura el estado de las incidencias de importación guardado en ese momento.
 
 ## Pendiente para fases posteriores
 
 - Exportación/generación de DOCX con la plantilla actual.
-- Interfaz de historial de revisiones y auditoría avanzada.
-- Gestión explícita de tutores/pacientes como entidades independientes.
+- Unión explícita de tutores o pacientes duplicados cuando el usuario lo confirme.
 - Búsqueda avanzada por diagnósticos y tratamientos con índices dedicados.
 - Copias de seguridad programadas y restauración desde la interfaz.

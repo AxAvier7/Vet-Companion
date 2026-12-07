@@ -6,10 +6,15 @@ const api: IpcApi = {
   importDocuments: () => ipcRenderer.invoke('import:run'),
   listHistories: (filters) => ipcRenderer.invoke('histories:list', filters),
   getHistory: (id) => ipcRenderer.invoke('histories:get', id),
+  getHistoryRevisions: (id) => ipcRenderer.invoke('histories:revisions', id),
   getPatientProfile: (id) => ipcRenderer.invoke('patients:get', id),
   getTutorProfile: (id) => ipcRenderer.invoke('tutors:get', id),
   updateHistory: (input) => ipcRenderer.invoke('histories:update', input),
   createHistory: (input) => ipcRenderer.invoke('histories:create', input),
+  restoreHistoryRevision: (historyId, revisionId) =>
+    ipcRenderer.invoke('histories:restore-revision', historyId, revisionId),
+  archiveHistory: (id, reason) => ipcRenderer.invoke('histories:archive', id, reason),
+  unarchiveHistory: (id) => ipcRenderer.invoke('histories:unarchive', id),
   nextHistoryNumber: (tutorName, species, date) =>
     ipcRenderer.invoke('histories:next-number', tutorName, species, date),
   getIssues: () => ipcRenderer.invoke('import:issues'),

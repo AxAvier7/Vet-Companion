@@ -3,6 +3,8 @@ export type Sex = 'Macho' | 'Hembra' | 'Mixto' | 'Sin especificar'
 export type Prognosis = 'Favorable' | 'Reservado' | 'Grave' | ''
 export type IssueSeverity = 'info' | 'warning' | 'error'
 export type FollowUpKind = 'seguimiento' | 'reconsulta' | 'informe' | 'otro'
+export type RevisionKind = 'edit' | 'restore' | 'archive' | 'unarchive'
+export type RevisionScope = 'history' | 'followUp' | 'issues'
 
 export interface Tutor {
   id: string
@@ -57,6 +59,25 @@ export interface ImportIssue {
   createdAt: string
 }
 
+export interface RevisionChange {
+  scope: RevisionScope
+  field: string
+  label: string
+  before: string
+  after: string
+  fieldType?: 'text' | 'textarea' | 'date' | 'select'
+}
+
+export interface HistoryRevision {
+  id: string
+  historyId: string
+  kind: RevisionKind
+  note: string
+  createdAt: string
+  changes: RevisionChange[]
+  changeCount: number
+}
+
 export interface HistoryListItem {
   id: string
   historyNumber: string
@@ -71,6 +92,8 @@ export interface HistoryListItem {
   sourceFile: string
   issueCount: number
   followUpCount: number
+  archivedAt: string
+  archiveReason: string
 }
 
 export interface PatientSummary {
@@ -152,6 +175,7 @@ export interface HistoryFilters {
   dateTo?: string
   onlyIssues?: boolean
   hasFollowUp?: boolean
+  archived?: boolean
   patientId?: string
   tutorId?: string
 }
@@ -163,6 +187,7 @@ export interface AppStatus {
   totalHistories: number
   totalPatients: number
   totalTutors: number
+  archivedHistories: number
   issueCount: number
   lastImport: ImportReport | null
   initialized: boolean
@@ -196,10 +221,14 @@ export interface IpcApi {
   importDocuments: () => Promise<ImportReport>
   listHistories: (filters: HistoryFilters) => Promise<HistoryListItem[]>
   getHistory: (id: string) => Promise<HistoryDetail | null>
+  getHistoryRevisions: (id: string) => Promise<HistoryRevision[]>
   getPatientProfile: (id: string) => Promise<PatientProfile | null>
   getTutorProfile: (id: string) => Promise<TutorProfile | null>
   updateHistory: (input: HistoryUpdateInput) => Promise<SaveResult>
   createHistory: (input: HistoryCreateInput) => Promise<SaveResult>
+  restoreHistoryRevision: (historyId: string, revisionId: string) => Promise<SaveResult>
+  archiveHistory: (id: string, reason: string) => Promise<HistoryDetail>
+  unarchiveHistory: (id: string) => Promise<HistoryDetail>
   nextHistoryNumber: (tutorName: string, species: Species, date: string) => Promise<string>
   getIssues: () => Promise<ImportIssue[]>
   getSettings: () => Promise<AppSettings>

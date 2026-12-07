@@ -4,8 +4,10 @@ import { AppDatabase } from './database'
 import { resolveAppPaths, type AppPaths } from './paths'
 import { importDocuments } from './import/importer'
 import {
+  archiveHistory,
   createHistory,
   getHistory,
+  getHistoryRevisions,
   getIssueList,
   getNextHistoryNumber,
   getPatientProfile,
@@ -13,6 +15,8 @@ import {
   getStatus,
   getTutorProfile,
   listHistories,
+  restoreHistoryRevision,
+  unarchiveHistory,
   updateHistory,
   updateSettings
 } from './repositories/histories'
@@ -87,7 +91,11 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('histories:get', (_event, id: string) => {
-    return getHistory(requireDatabase(), id)
+    return getHistory(requireDatabase(), id, { includeArchived: true })
+  })
+
+  ipcMain.handle('histories:revisions', (_event, id: string) => {
+    return getHistoryRevisions(requireDatabase(), id)
   })
 
   ipcMain.handle('patients:get', (_event, id: string) => {
@@ -104,6 +112,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('histories:create', (_event, input: HistoryCreateInput) => {
     return createHistory(requireDatabase(), input)
+  })
+
+  ipcMain.handle(
+    'histories:restore-revision',
+    (_event, historyId: string, revisionId: string) => {
+      return restoreHistoryRevision(requireDatabase(), historyId, revisionId)
+    }
+  )
+
+  ipcMain.handle('histories:archive', (_event, id: string, reason: string) => {
+    return archiveHistory(requireDatabase(), id, reason)
+  })
+
+  ipcMain.handle('histories:unarchive', (_event, id: string) => {
+    return unarchiveHistory(requireDatabase(), id)
   })
 
   ipcMain.handle(

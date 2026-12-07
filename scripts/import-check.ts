@@ -4,12 +4,16 @@ import path from 'node:path'
 import { AppDatabase } from '../src/main/database'
 import { importDocuments } from '../src/main/import/importer'
 import {
+  archiveHistory,
   createHistory,
   getHistory,
+  getHistoryRevisions,
   getNextHistoryNumber,
   getPatientProfile,
   getTutorProfile,
   listHistories,
+  restoreHistoryRevision,
+  unarchiveHistory,
   updateHistory
 } from '../src/main/repositories/histories'
 import { todayIso } from '../src/shared/normalize'
@@ -232,6 +236,100 @@ async function main(): Promise<void> {
       `Filtros: con seguimiento ${withFollowUp.length} | sin seguimiento ${withoutFollowUp.length} | pronóstico favorable ${favorable.length}`
     )
 
+    console.log('\n=== Revisiones, restauración y archivo (fase 4) ===')
+    const originalReason = created.history.data.reason
+    const editedCreated = updateHistory(db, {
+      id: created.history.id,
+      data: { ...created.history.data, reason: 'Motivo actualizado para auditoría' },
+      followUps: created.history.followUps,
+      extraContent: created.history.extraContent
+    })
+    const createdRevisions = getHistoryRevisions(db, editedCreated.history.id)
+    const firstRevision = createdRevisions[0]
+    let restoredReason = ''
+    if (firstRevision) {
+      const restored = restoreHistoryRevision(db, editedCreated.history.id, firstRevision.id)
+      restoredReason = restored.history.data.reason ?? ''
+    }
+    const revisionsAfterRestore = getHistoryRevisions(db, created.history.id)
+    console.log(
+      `Revisiones: ${createdRevisions.length} | cambios en la última: ${firstRevision?.changeCount ?? 0} | ` +
+        `motivo restaurado: "${restoredReason}" | tras restaurar: ${revisionsAfterRestore.length}`
+    )
+
+    const archived = archiveHistory(db, secondCreated.history.id, 'Prueba de archivo')
+    const activeIds = listHistories(db).map((history) => history.id)
+    const archivedList = listHistories(db, { archived: true })
+    let archiveBlockedEdit = false
+    try {
+      updateHistory(db, {
+        id: secondCreated.history.id,
+        data: secondCreated.history.data,
+        followUps: secondCreated.history.followUps,
+        extraContent: secondCreated.history.extraContent
+      })
+    } catch {
+      archiveBlockedEdit = true
+    }
+    const unarchived = unarchiveHistory(db, secondCreated.history.id)
+    console.log(
+      `Archivo: archivada=${Boolean(archived.archivedAt)} | en activas=${activeIds.includes(archived.id)} | ` +
+        `en archivadas=${archivedList.some((history) => history.id === archived.id)} | ` +
+        `edición bloqueada=${archiveBlockedEdit} | restaurada=${!unarchived.archivedAt}`
+    )
+
+    let tutorDuplicateBlocked = false
+    const otherHistory = listHistories(db).find(
+      (history) => history.tutorName !== 'Tutora Prueba'
+    )
+    if (otherHistory) {
+      const detail = getHistory(db, otherHistory.id)
+      if (detail) {
+        try {
+          updateHistory(db, {
+            id: detail.id,
+            data: { ...detail.data, tutorName: 'Tutora Prueba' },
+            followUps: detail.followUps,
+            extraContent: detail.extraContent
+          })
+        } catch (error) {
+          tutorDuplicateBlocked =
+            error instanceof Error && error.message.includes('Ya existe un tutor')
+        }
+      }
+    }
+
+    const third = createHistory(db, {
+      data: {
+        tutorName: 'Tutora Prueba',
+        patientName: 'Paciente Tercero',
+        species: 'Canino',
+        speciesRaw: 'Canino',
+        sex: 'Macho',
+        sexRaw: 'Macho',
+        recordDate: date,
+        consultDate: date,
+        reason: 'Prueba de duplicados'
+      },
+      followUps: [],
+      extraContent: ''
+    })
+    let patientDuplicateBlocked = false
+    try {
+      updateHistory(db, {
+        id: third.history.id,
+        data: { ...third.history.data, patientName: 'Paciente Prueba' },
+        followUps: [],
+        extraContent: ''
+      })
+    } catch (error) {
+      patientDuplicateBlocked =
+        error instanceof Error && error.message.includes('Ya existe un paciente')
+    }
+    console.log(
+      `Duplicados: tutor bloqueado=${tutorDuplicateBlocked} | paciente bloqueado=${patientDuplicateBlocked}`
+    )
+
     const failures: string[] = []
     if (report.totalFiles !== 43) failures.push(`Se esperaban 43 DOCX y se encontraron ${report.totalFiles}.`)
     if (report.imported !== 44) failures.push(`Se esperaban 44 historias (43 DOCX + división de un documento) y se importaron ${report.imported}.`)
@@ -293,6 +391,37 @@ async function main(): Promise<void> {
     }
     if (!favorable.some((history) => history.id === created.history.id)) {
       failures.push('El filtro por pronóstico no encuentra la historia favorable.')
+    }
+
+    if (!firstRevision || firstRevision.changeCount === 0) {
+      failures.push('La edición no dejó un detalle de cambios en la revisión.')
+    }
+    if (restoredReason !== originalReason) {
+      failures.push('La restauración no recuperó el estado anterior de la historia.')
+    }
+    if (revisionsAfterRestore.length < 2 || revisionsAfterRestore[0]?.kind !== 'restore') {
+      failures.push('La restauración no registró una nueva revisión.')
+    }
+    if (!archived.archivedAt) {
+      failures.push('La historia no quedó archivada.')
+    }
+    if (activeIds.includes(archived.id)) {
+      failures.push('La historia archivada sigue apareciendo en el listado activo.')
+    }
+    if (!archivedList.some((history) => history.id === archived.id)) {
+      failures.push('La historia archivada no aparece en el filtro de archivadas.')
+    }
+    if (!archiveBlockedEdit) {
+      failures.push('Se pudo editar una historia archivada sin restaurarla.')
+    }
+    if (unarchived.archivedAt) {
+      failures.push('La historia no se restauró correctamente del archivo.')
+    }
+    if (!tutorDuplicateBlocked) {
+      failures.push('No se bloqueó un tutor duplicado al editar.')
+    }
+    if (!patientDuplicateBlocked) {
+      failures.push('No se bloqueó un paciente duplicado al editar.')
     }
 
     if (failures.length > 0) {

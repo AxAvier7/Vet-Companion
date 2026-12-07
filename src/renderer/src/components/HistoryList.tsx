@@ -1,6 +1,7 @@
 import type { JSX } from 'react'
 import {
   AlertTriangle,
+  ArchiveRestore,
   ChevronRight,
   FileText,
   FilterX,
@@ -32,6 +33,7 @@ interface HistoryListProps {
   onNew: () => void
   onImport: () => void
   onOpenImport: () => void
+  onUnarchive: (id: string) => void
 }
 
 const speciesOptions: Species[] = ['Canino', 'Felino', 'Otro', 'Sin especificar']
@@ -47,7 +49,8 @@ export function HistoryList({
   onOpen,
   onNew,
   onImport,
-  onOpenImport
+  onOpenImport,
+  onUnarchive
 }: HistoryListProps): JSX.Element {
   const hasFilters = Boolean(
     filters.query ||
@@ -58,6 +61,7 @@ export function HistoryList({
       filters.dateTo ||
       filters.onlyIssues ||
       filters.hasFollowUp !== undefined ||
+      filters.archived ||
       filters.patientId ||
       filters.tutorId
   )
@@ -123,6 +127,21 @@ export function HistoryList({
         </div>
 
         <div className="filters-row">
+          <label className="filter-field">
+            <span>Estado</span>
+            <select
+              value={filters.archived ? 'archived' : 'active'}
+              onChange={(event) =>
+                update({
+                  archived: event.target.value === 'archived' ? true : undefined
+                })
+              }
+            >
+              <option value="active">Activas</option>
+              <option value="archived">Archivadas</option>
+            </select>
+          </label>
+
           <label className="filter-field">
             <span>Especie</span>
             <select
@@ -266,25 +285,43 @@ export function HistoryList({
       <div className="results-bar">
         <div>
           <strong>{histories.length}</strong>{' '}
-          {histories.length === 1 ? 'historia encontrada' : 'historias encontradas'}
+          {filters.archived
+            ? histories.length === 1
+              ? 'historia archivada'
+              : 'historias archivadas'
+            : histories.length === 1
+              ? 'historia encontrada'
+              : 'historias encontradas'}
         </div>
-        <span>Ordenadas por fecha de registro, de más reciente a más antigua</span>
+        <span>
+          {filters.archived
+            ? 'Las historias archivadas no aparecen en las fichas ni en los recuentos'
+            : 'Ordenadas por fecha de registro, de más reciente a más antigua'}
+        </span>
       </div>
 
       {histories.length === 0 ? (
         <div className="empty-state">
           <div className="empty-icon">
-            {status?.totalHistories === 0 ? <FolderUp size={30} /> : <PawPrint size={30} />}
+            {status?.totalHistories === 0 && !filters.archived ? (
+              <FolderUp size={30} />
+            ) : (
+              <PawPrint size={30} />
+            )}
           </div>
           <h3>
-            {status?.totalHistories === 0
-              ? 'Todavía no hay historias clínicas'
-              : 'No encontramos historias con esos filtros'}
+            {filters.archived
+              ? 'No hay historias archivadas'
+              : status?.totalHistories === 0
+                ? 'Todavía no hay historias clínicas'
+                : 'No encontramos historias con esos filtros'}
           </h3>
           <p>
-            {status?.totalHistories === 0
-              ? 'Importa los documentos DOCX existentes para comenzar a consultarlos.'
-              : 'Prueba con otro nombre, cambia las fechas o limpia los filtros.'}
+            {filters.archived
+              ? 'Cuando archives una historia podrás recuperarla desde aquí.'
+              : status?.totalHistories === 0
+                ? 'Importa los documentos DOCX existentes para comenzar a consultarlos.'
+                : 'Prueba con otro nombre, cambia las fechas o limpia los filtros.'}
           </p>
           {status?.totalHistories === 0 ? (
             <div className="empty-actions">
@@ -347,7 +384,13 @@ export function HistoryList({
                       </span>
                       <div>
                         <strong>{history.patientName}</strong>
-                        <span className="cell-sub">{history.status === 'imported' ? 'Importada' : history.status}</span>
+                        <span className="cell-sub">
+                          {history.archivedAt
+                            ? 'Archivada'
+                            : history.status === 'imported'
+                              ? 'Importada'
+                              : history.status}
+                        </span>
                       </div>
                     </div>
                   </td>
@@ -379,7 +422,24 @@ export function HistoryList({
                     )}
                   </td>
                   <td>
-                    <ChevronRight size={17} className="row-chevron" />
+                    {history.archivedAt ? (
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="Restaurar del archivo"
+                        aria-label="Restaurar historia del archivo"
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onUnarchive(history.id)
+                        }}
+                        onKeyDown={(event) => event.stopPropagation()}
+                      >
+                        <ArchiveRestore size={17} />
+                      </button>
+                    ) : (
+                      <ChevronRight size={17} className="row-chevron" />
+                    )}
                   </td>
                 </tr>
               ))}

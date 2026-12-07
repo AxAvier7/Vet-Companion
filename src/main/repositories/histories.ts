@@ -9,16 +9,19 @@ import type {
   HistoryDetail,
   HistoryFilters,
   HistoryListItem,
+  HistoryRevision,
   HistorySavePayload,
   HistoryUpdateInput,
   ImportIssue,
   PatientProfile,
   PatientSummary,
+  RevisionKind,
   SaveResult,
   Sex,
   Species,
   TutorProfile
 } from '../../shared/types'
+import { diffHistorySnapshots } from '../../shared/revisionDiff'
 import {
   buildHistoryNumber,
   cleanValue,
@@ -62,6 +65,17 @@ interface HistoryJoinRow {
   raw_text: string
   created_at: string
   updated_at: string
+  deleted_at: string | null
+  archive_reason: string
+}
+
+interface RevisionRow {
+  id: string
+  history_id: string
+  kind: RevisionKind
+  note: string
+  snapshot_json: string
+  created_at: string
 }
 
 interface PatientRow {
@@ -132,7 +146,9 @@ function buildSearchText(
 }
 
 export function listHistories(db: AppDatabase, filters: HistoryFilters = {}): HistoryListItem[] {
-  const where: string[] = ['h.deleted_at IS NULL']
+  const where: string[] = [
+    filters.archived ? 'h.deleted_at IS NOT NULL' : 'h.deleted_at IS NULL'
+  ]
   const params: Array<string | number> = []
 
   const query = normalizeText(filters.query ?? '')
@@ -198,6 +214,7 @@ export function listHistories(db: AppDatabase, filters: HistoryFilters = {}): Hi
   const rows = db.all<HistoryJoinRow>(
     `SELECT h.id, h.history_number, h.record_date, h.consult_date, h.reason, h.status,
             h.source_file, h.data_json, h.extra_content, h.raw_text, h.created_at, h.updated_at,
+            h.deleted_at, h.archive_reason,
             p.id AS patient_id, p.name AS patient_name, p.species, p.species_raw, p.breed,
             p.sex, p.sex_raw, p.age, p.weight, p.body_condition,
             t.id AS tutor_id, t.name AS tutor_name, t.address, t.phone,
@@ -226,14 +243,22 @@ export function listHistories(db: AppDatabase, filters: HistoryFilters = {}): Hi
     status: row.status,
     sourceFile: row.source_file,
     issueCount: Number(row.issue_count ?? 0),
-    followUpCount: Number(row.follow_up_count ?? 0)
+    followUpCount: Number(row.follow_up_count ?? 0),
+    archivedAt: row.deleted_at ?? '',
+    archiveReason: row.archive_reason ?? ''
   }))
 }
 
-export function getHistory(db: AppDatabase, id: string): HistoryDetail | null {
+export function getHistory(
+  db: AppDatabase,
+  id: string,
+  options: { includeArchived?: boolean } = {}
+): HistoryDetail | null {
+  const archivedClause = options.includeArchived ? '' : ' AND h.deleted_at IS NULL'
   const row = db.get<HistoryJoinRow>(
     `SELECT h.id, h.history_number, h.record_date, h.consult_date, h.reason, h.status,
             h.source_file, h.data_json, h.extra_content, h.raw_text, h.created_at, h.updated_at,
+            h.deleted_at, h.archive_reason,
             p.id AS patient_id, p.name AS patient_name, p.species, p.species_raw, p.breed,
             p.sex, p.sex_raw, p.age, p.weight, p.body_condition,
             t.id AS tutor_id, t.name AS tutor_name, t.address, t.phone,
@@ -242,7 +267,7 @@ export function getHistory(db: AppDatabase, id: string): HistoryDetail | null {
      FROM histories h
      JOIN patients p ON p.id = h.patient_id
      JOIN tutors t ON t.id = p.tutor_id
-     WHERE h.id = ? AND h.deleted_at IS NULL`,
+     WHERE h.id = ?${archivedClause}`,
     [id]
   )
 
@@ -308,6 +333,8 @@ export function getHistory(db: AppDatabase, id: string): HistoryDetail | null {
     sourceFile: row.source_file,
     issueCount: Number(row.issue_count ?? 0),
     followUpCount: followUps.length,
+    archivedAt: row.deleted_at ?? '',
+    archiveReason: row.archive_reason ?? '',
     patient: {
       id: row.patient_id,
       tutorId: row.tutor_id,
@@ -624,6 +651,101 @@ function findOrCreatePatient(
   return id
 }
 
+function updateTutorFromData(
+  db: AppDatabase,
+  tutorId: string,
+  name: string,
+  address: string,
+  phone: string,
+  timestamp: string
+): void {
+  const normalized = normalizeText(name) || 'sin identificar'
+  const collision = db.get<{ id: string }>(
+    'SELECT id FROM tutors WHERE normalized_name = ? AND id <> ?',
+    [normalized, tutorId]
+  )
+  if (collision) {
+    throw new Error(
+      `Ya existe un tutor con el nombre "${name}". Revisa si es un duplicado antes de guardar.`
+    )
+  }
+
+  db.execute(
+    `UPDATE tutors SET name = ?, normalized_name = ?,
+       address = CASE WHEN ? <> '' THEN ? ELSE address END,
+       phone = CASE WHEN ? <> '' THEN ? ELSE phone END,
+       updated_at = ?
+     WHERE id = ?`,
+    [name, normalized, address, address, phone, phone, timestamp, tutorId]
+  )
+}
+
+function updatePatientFromData(
+  db: AppDatabase,
+  patientId: string,
+  tutorId: string,
+  data: ClinicalData,
+  species: Species,
+  sex: Sex,
+  timestamp: string
+): void {
+  const name = cleanValue(data.patientName ?? '') || 'Sin identificar'
+  const normalized = normalizeText(name) || 'sin identificar'
+  const collision = db.get<{ id: string }>(
+    `SELECT id FROM patients
+     WHERE tutor_id = ? AND normalized_name = ? AND species = ? AND id <> ?`,
+    [tutorId, normalized, species, patientId]
+  )
+  if (collision) {
+    throw new Error(
+      `Ya existe un paciente llamado "${name}" (${species}) para este tutor. ` +
+        'Revisa si es un duplicado antes de guardar.'
+    )
+  }
+
+  const speciesRaw = data.speciesRaw ?? ''
+  const breed = data.breed ?? ''
+  const sexRaw = data.sexRaw ?? ''
+  const age = data.age ?? ''
+  const weight = data.weight ?? ''
+  const bodyCondition = data.bodyCondition ?? ''
+
+  db.execute(
+    `UPDATE patients SET tutor_id = ?, name = ?, normalized_name = ?, species = ?,
+       species_raw = CASE WHEN ? <> '' THEN ? ELSE species_raw END,
+       breed = CASE WHEN ? <> '' THEN ? ELSE breed END,
+       sex = CASE WHEN ? <> 'Sin especificar' THEN ? ELSE sex END,
+       sex_raw = CASE WHEN ? <> '' THEN ? ELSE sex_raw END,
+       age = CASE WHEN ? <> '' THEN ? ELSE age END,
+       weight = CASE WHEN ? <> '' THEN ? ELSE weight END,
+       body_condition = CASE WHEN ? <> '' THEN ? ELSE body_condition END,
+       updated_at = ?
+     WHERE id = ?`,
+    [
+      tutorId,
+      name,
+      normalized,
+      species,
+      speciesRaw,
+      speciesRaw,
+      breed,
+      breed,
+      sex,
+      sex,
+      sexRaw,
+      sexRaw,
+      age,
+      age,
+      weight,
+      weight,
+      bodyCondition,
+      bodyCondition,
+      timestamp,
+      patientId
+    ]
+  )
+}
+
 function normalizeSaveData(input: ClinicalData): ClinicalData {
   const data: ClinicalData = { ...input }
   data.historyNumber = cleanValue(data.historyNumber ?? '')
@@ -732,8 +854,11 @@ function addDuplicateNumberIssue(
 }
 
 export function updateHistory(db: AppDatabase, input: HistoryUpdateInput): SaveResult {
-  const existing = getHistory(db, input.id)
+  const existing = getHistory(db, input.id, { includeArchived: true })
   if (!existing) throw new Error('La historia no existe.')
+  if (existing.archivedAt) {
+    throw new Error('La historia está archivada. Restáurala antes de editarla.')
+  }
 
   const timestamp = nowIso()
   const data = normalizeSaveData({ ...existing.data, ...input.data })
@@ -742,46 +867,47 @@ export function updateHistory(db: AppDatabase, input: HistoryUpdateInput): SaveR
   data.patientName = data.patientName || existing.patientName
 
   const followUps = normalizeSaveFollowUps(input.followUps)
-
-  const tutorId = findOrCreateTutor(
-    db,
-    data.tutorName,
-    cleanValue(data.address ?? ''),
-    cleanValue(data.phone ?? ''),
-    timestamp
-  )
-  const patientId = findOrCreatePatient(
-    db,
-    tutorId,
-    data,
-    data.species as Species,
-    data.sex as Sex,
-    timestamp
-  )
-
-  const searchText = buildSearchText(
-    data,
-    followUps,
-    existing.rawText,
-    cleanValue(input.extraContent ?? '')
-  )
+  const extraContent = cleanValue(input.extraContent ?? '')
+  const searchText = buildSearchText(data, followUps, existing.rawText, extraContent)
+  const unresolvedBefore = existing.issues.filter((issue) => !issue.resolved).length
+  const revisionNote =
+    unresolvedBefore > 0
+      ? `Se resolvieron ${unresolvedBefore} incidencia(s) de importación.`
+      : ''
 
   db.transaction(() => {
+    updateTutorFromData(
+      db,
+      existing.tutor.id,
+      data.tutorName,
+      cleanValue(data.address ?? ''),
+      cleanValue(data.phone ?? ''),
+      timestamp
+    )
+    updatePatientFromData(
+      db,
+      existing.patient.id,
+      existing.tutor.id,
+      data,
+      data.species as Species,
+      data.sex as Sex,
+      timestamp
+    )
+
     db.execute(
-      `INSERT INTO revisions (id, history_id, snapshot_json, created_at)
-       VALUES (?, ?, ?, ?)`,
-      [randomUUID(), existing.id, JSON.stringify(existing), timestamp]
+      `INSERT INTO revisions (id, history_id, kind, note, snapshot_json, created_at)
+       VALUES (?, ?, 'edit', ?, ?, ?)`,
+      [randomUUID(), existing.id, revisionNote, JSON.stringify(existing), timestamp]
     )
 
     db.execute(
       `UPDATE histories SET
-         patient_id = ?, history_number = ?, history_number_normalized = ?,
+         history_number = ?, history_number_normalized = ?,
          record_date = ?, consult_date = ?, reason = ?, presumptive_diagnosis = ?,
          differential_diagnosis = ?, definitive_diagnosis = ?, prognosis = ?,
          data_json = ?, extra_content = ?, search_text = ?, updated_at = ?
        WHERE id = ?`,
       [
-        patientId,
         data.historyNumber,
         normalizeText(data.historyNumber),
         data.recordDate,
@@ -792,7 +918,7 @@ export function updateHistory(db: AppDatabase, input: HistoryUpdateInput): SaveR
         data.definitiveDiagnosis ?? '',
         data.prognosis,
         JSON.stringify(data),
-        cleanValue(input.extraContent ?? ''),
+        extraContent,
         searchText,
         timestamp,
         existing.id
@@ -858,25 +984,26 @@ export function createHistory(db: AppDatabase, input: HistoryCreateInput): SaveR
 
   const followUps = normalizeSaveFollowUps(input.followUps)
   const extraContent = cleanValue(input.extraContent ?? '')
-  const tutorId = findOrCreateTutor(
-    db,
-    data.tutorName,
-    cleanValue(data.address ?? ''),
-    cleanValue(data.phone ?? ''),
-    timestamp
-  )
-  const patientId = findOrCreatePatient(
-    db,
-    tutorId,
-    data,
-    data.species as Species,
-    data.sex as Sex,
-    timestamp
-  )
   const historyId = randomUUID()
   const searchText = buildSearchText(data, followUps, '', extraContent)
 
   db.transaction(() => {
+    const tutorId = findOrCreateTutor(
+      db,
+      data.tutorName,
+      cleanValue(data.address ?? ''),
+      cleanValue(data.phone ?? ''),
+      timestamp
+    )
+    const patientId = findOrCreatePatient(
+      db,
+      tutorId,
+      data,
+      data.species as Species,
+      data.sex as Sex,
+      timestamp
+    )
+
     db.execute(
       `INSERT INTO histories (
          id, patient_id, history_number, history_number_normalized, record_date, consult_date,
@@ -941,6 +1068,239 @@ export function createHistory(db: AppDatabase, input: HistoryCreateInput): SaveR
   return { ok: true, history: created }
 }
 
+function parseSnapshot(json: string): HistoryDetail | null {
+  try {
+    const snapshot = JSON.parse(json) as HistoryDetail
+    if (!snapshot || typeof snapshot !== 'object') return null
+    return snapshot
+  } catch {
+    return null
+  }
+}
+
+function displayTimestamp(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('es', {
+    dateStyle: 'short',
+    timeStyle: 'short'
+  }).format(date)
+}
+
+export function getHistoryRevisions(db: AppDatabase, historyId: string): HistoryRevision[] {
+  const current = getHistory(db, historyId, { includeArchived: true })
+  if (!current) return []
+
+  const rows = db.all<RevisionRow>(
+    `SELECT id, history_id, kind, note, snapshot_json, created_at
+     FROM revisions
+     WHERE history_id = ?
+     ORDER BY created_at ASC, rowid ASC`,
+    [historyId]
+  )
+  const entries = rows.map((row) => ({ row, snapshot: parseSnapshot(row.snapshot_json) }))
+
+  const revisions = entries.map((entry, index) => {
+    const next = entries[index + 1]?.snapshot ?? current
+    const structural = entry.row.kind === 'archive' || entry.row.kind === 'unarchive'
+    const changes =
+      entry.snapshot && !structural ? diffHistorySnapshots(entry.snapshot, next) : []
+    return {
+      id: entry.row.id,
+      historyId: entry.row.history_id,
+      kind: entry.row.kind,
+      note: entry.row.note,
+      createdAt: entry.row.created_at,
+      changes,
+      changeCount: changes.length
+    }
+  })
+
+  return revisions.reverse()
+}
+
+export function restoreHistoryRevision(
+  db: AppDatabase,
+  historyId: string,
+  revisionId: string
+): SaveResult {
+  const existing = getHistory(db, historyId, { includeArchived: true })
+  if (!existing) throw new Error('La historia no existe.')
+  if (existing.archivedAt) {
+    throw new Error('La historia está archivada. Restáurala antes de recuperar una versión.')
+  }
+
+  const revision = db.get<RevisionRow>(
+    `SELECT id, history_id, kind, note, snapshot_json, created_at
+     FROM revisions
+     WHERE id = ? AND history_id = ?`,
+    [revisionId, historyId]
+  )
+  if (!revision) throw new Error('La revisión no existe.')
+
+  const snapshot = parseSnapshot(revision.snapshot_json)
+  if (!snapshot) throw new Error('La revisión no se puede leer.')
+
+  const timestamp = nowIso()
+  const data = normalizeSaveData(snapshot.data ?? {})
+  data.historyNumber = data.historyNumber || snapshot.historyNumber || existing.historyNumber
+  data.tutorName = data.tutorName || snapshot.tutorName || existing.tutorName
+  data.patientName = data.patientName || snapshot.patientName || existing.patientName
+  if (!data.address) data.address = snapshot.tutor?.address ?? ''
+  if (!data.phone) data.phone = snapshot.tutor?.phone ?? ''
+
+  const followUps = normalizeSaveFollowUps(snapshot.followUps ?? [])
+  const extraContent = cleanValue(snapshot.extraContent ?? '')
+  const searchText = buildSearchText(data, followUps, existing.rawText, extraContent)
+  const note = `Estado anterior a restaurar la versión guardada el ${displayTimestamp(
+    revision.created_at
+  )}.`
+
+  db.transaction(() => {
+    updateTutorFromData(
+      db,
+      existing.tutor.id,
+      data.tutorName,
+      cleanValue(data.address ?? ''),
+      cleanValue(data.phone ?? ''),
+      timestamp
+    )
+    updatePatientFromData(
+      db,
+      existing.patient.id,
+      existing.tutor.id,
+      data,
+      data.species as Species,
+      data.sex as Sex,
+      timestamp
+    )
+
+    db.execute(
+      `INSERT INTO revisions (id, history_id, kind, note, snapshot_json, created_at)
+       VALUES (?, ?, 'restore', ?, ?, ?)`,
+      [randomUUID(), historyId, note, JSON.stringify(existing), timestamp]
+    )
+
+    db.execute(
+      `UPDATE histories SET
+         history_number = ?, history_number_normalized = ?,
+         record_date = ?, consult_date = ?, reason = ?, presumptive_diagnosis = ?,
+         differential_diagnosis = ?, definitive_diagnosis = ?, prognosis = ?,
+         data_json = ?, extra_content = ?, search_text = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        data.historyNumber,
+        normalizeText(data.historyNumber),
+        data.recordDate,
+        data.consultDate,
+        data.reason ?? '',
+        data.presumptiveDiagnosis ?? '',
+        data.differentialDiagnosis ?? '',
+        data.definitiveDiagnosis ?? '',
+        data.prognosis,
+        JSON.stringify(data),
+        extraContent,
+        searchText,
+        timestamp,
+        historyId
+      ]
+    )
+
+    db.execute('DELETE FROM followups WHERE history_id = ?', [historyId])
+    for (const followUp of followUps) {
+      db.execute(
+        `INSERT INTO followups (
+           id, history_id, kind, label, date, date_raw, evolution, results,
+           treatment_adjustments, tutor_observations, next_review_date, next_review_date_raw,
+           extra_text, sort_order, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          followUp.id,
+          historyId,
+          followUp.kind,
+          followUp.label,
+          followUp.date,
+          followUp.dateRaw,
+          followUp.evolution,
+          followUp.results,
+          followUp.treatmentAdjustments,
+          followUp.tutorObservations,
+          followUp.nextReviewDate,
+          followUp.nextReviewDateRaw,
+          followUp.extraText,
+          followUp.sortOrder,
+          timestamp,
+          timestamp
+        ]
+      )
+    }
+
+    for (const issue of snapshot.issues ?? []) {
+      db.execute(
+        'UPDATE import_issues SET resolved = ? WHERE id = ? AND history_id = ?',
+        [issue.resolved ? 1 : 0, issue.id, historyId]
+      )
+    }
+  })
+
+  const updated = getHistory(db, historyId)
+  if (!updated) throw new Error('No se pudo recuperar la historia restaurada.')
+  return { ok: true, history: updated }
+}
+
+export function archiveHistory(
+  db: AppDatabase,
+  historyId: string,
+  reason = ''
+): HistoryDetail {
+  const existing = getHistory(db, historyId)
+  if (!existing) throw new Error('La historia no existe o ya está archivada.')
+
+  const timestamp = nowIso()
+  const reasonText = cleanValue(reason)
+  const note = reasonText || 'Historia archivada.'
+
+  db.transaction(() => {
+    db.execute(
+      `INSERT INTO revisions (id, history_id, kind, note, snapshot_json, created_at)
+       VALUES (?, ?, 'archive', ?, ?, ?)`,
+      [randomUUID(), historyId, note, JSON.stringify(existing), timestamp]
+    )
+    db.execute(
+      `UPDATE histories SET deleted_at = ?, archive_reason = ?, updated_at = ? WHERE id = ?`,
+      [timestamp, reasonText, timestamp, historyId]
+    )
+  })
+
+  const archived = getHistory(db, historyId, { includeArchived: true })
+  if (!archived) throw new Error('No se pudo recuperar la historia archivada.')
+  return archived
+}
+
+export function unarchiveHistory(db: AppDatabase, historyId: string): HistoryDetail {
+  const existing = getHistory(db, historyId, { includeArchived: true })
+  if (!existing || !existing.archivedAt) {
+    throw new Error('La historia no está archivada.')
+  }
+
+  const timestamp = nowIso()
+  db.transaction(() => {
+    db.execute(
+      `INSERT INTO revisions (id, history_id, kind, note, snapshot_json, created_at)
+       VALUES (?, ?, 'unarchive', 'Historia restaurada del archivo.', ?, ?)`,
+      [randomUUID(), historyId, JSON.stringify(existing), timestamp]
+    )
+    db.execute(
+      `UPDATE histories SET deleted_at = NULL, archive_reason = '', updated_at = ? WHERE id = ?`,
+      [timestamp, historyId]
+    )
+  })
+
+  const restored = getHistory(db, historyId)
+  if (!restored) throw new Error('No se pudo recuperar la historia restaurada.')
+  return restored
+}
+
 export function getStatus(
   db: AppDatabase,
   paths: { dbPath: string; dataDir: string; sourceDir: string }
@@ -955,6 +1315,11 @@ export function getStatus(
   const totalTutors = Number(
     db.get<{ total: number }>('SELECT COUNT(*) AS total FROM tutors')?.total ?? 0
   )
+  const archivedHistories = Number(
+    db.get<{ total: number }>(
+      'SELECT COUNT(*) AS total FROM histories WHERE deleted_at IS NOT NULL'
+    )?.total ?? 0
+  )
   const issueCount = Number(
     db.get<{ total: number }>(
       'SELECT COUNT(*) AS total FROM import_issues WHERE resolved = 0'
@@ -966,6 +1331,7 @@ export function getStatus(
     totalHistories,
     totalPatients,
     totalTutors,
+    archivedHistories,
     issueCount,
     lastImport: getLastImport(db),
     initialized: totalHistories > 0
