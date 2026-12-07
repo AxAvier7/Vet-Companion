@@ -31,6 +31,12 @@ type View =
   | { name: 'import' }
   | { name: 'settings' }
 
+interface ToastState {
+  message: string
+  folder?: string
+  file?: string
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -104,7 +110,14 @@ export default function App(): JSX.Element {
   const [detailLoading, setDetailLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<ToastState | null>(null)
+
+  const showToast = (
+    message: string,
+    options: { folder?: string; file?: string } = {}
+  ): void => {
+    setToast({ message, ...options })
+  }
 
   const navigate = (next: View): void => {
     setViewStack((stack) => [...stack, view])
@@ -155,7 +168,8 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     if (!toast) return
-    const timer = window.setTimeout(() => setToast(null), 4200)
+    const hasActions = Boolean(toast.folder || toast.file)
+    const timer = window.setTimeout(() => setToast(null), hasActions ? 8000 : 4200)
     return () => window.clearTimeout(timer)
   }, [toast])
 
@@ -280,7 +294,7 @@ export default function App(): JSX.Element {
       await refreshAll()
       await refreshProfiles()
 
-      setToast(
+      showToast(
         isNew
           ? 'Historia clínica creada correctamente.'
           : 'Historia clínica actualizada correctamente.'
@@ -301,7 +315,7 @@ export default function App(): JSX.Element {
       setSelected(result.history)
       await refreshAll()
       await refreshProfiles()
-      setToast('Versión restaurada correctamente.')
+      showToast('Versión restaurada correctamente.')
     } catch (nextError) {
       setError(errorMessage(nextError))
     } finally {
@@ -317,7 +331,7 @@ export default function App(): JSX.Element {
       await window.vet.archiveHistory(selected.id, reason)
       await refreshAll()
       await refreshProfiles()
-      setToast('Historia archivada. Puedes recuperarla desde el filtro «Archivadas».')
+      showToast('Historia archivada. Puedes recuperarla desde el filtro «Archivadas».')
       goBack()
     } catch (nextError) {
       setError(errorMessage(nextError))
@@ -334,7 +348,44 @@ export default function App(): JSX.Element {
       if (selected?.id === id) setSelected(restored)
       await refreshAll()
       await refreshProfiles()
-      setToast('Historia restaurada del archivo.')
+      showToast('Historia restaurada del archivo.')
+    } catch (nextError) {
+      setError(errorMessage(nextError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleExportHistory = async (id: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await window.vet.exportHistoryDocx(id)
+      showToast('Historia exportada a DOCX.', { folder: result.folder, file: result.files[0] })
+      if (result.errors.length > 0) setError(result.errors.join(' · '))
+    } catch (nextError) {
+      setError(errorMessage(nextError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleExportFiltered = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await window.vet.exportHistoriesDocx(filters)
+      const count = result.files.length
+      const errorNote =
+        result.errors.length > 0 ? ` ${result.errors.length} con error.` : ''
+      showToast(
+        `Exportadas ${count} ${count === 1 ? 'historia' : 'historias'} a DOCX.${errorNote}`,
+        {
+          folder: result.folder,
+          file: count === 1 ? result.files[0] : undefined
+        }
+      )
+      if (result.errors.length > 0) setError(result.errors.join(' · '))
     } catch (nextError) {
       setError(errorMessage(nextError))
     } finally {
@@ -349,7 +400,7 @@ export default function App(): JSX.Element {
       const report = await window.vet.importDocuments()
       await refreshAll()
       setView({ name: 'import' })
-      setToast(
+      showToast(
         `Importación completada: ${report.imported} nuevas, ${report.skipped} omitidas.`
       )
     } catch (nextError) {
@@ -364,7 +415,7 @@ export default function App(): JSX.Element {
     setError(null)
     try {
       const target = await window.vet.createBackup()
-      setToast(`Copia de seguridad creada en ${target}`)
+      showToast(`Copia de seguridad creada en ${target}`)
     } catch (nextError) {
       setError(errorMessage(nextError))
     } finally {
@@ -388,7 +439,7 @@ export default function App(): JSX.Element {
     try {
       const updated = await window.vet.updateSettings({ vetName })
       setSettings(updated)
-      setToast('Ajustes guardados.')
+      showToast('Ajustes guardados.')
     } catch (nextError) {
       setError(errorMessage(nextError))
     } finally {
@@ -486,6 +537,7 @@ export default function App(): JSX.Element {
               onImport={() => void handleImport()}
               onOpenImport={() => setView({ name: 'import' })}
               onUnarchive={(id) => void handleUnarchive(id)}
+              onExport={() => void handleExportFiltered()}
             />
           )}
 
@@ -501,6 +553,7 @@ export default function App(): JSX.Element {
               onArchive={(reason) => void handleArchive(reason)}
               onUnarchive={() => void handleUnarchive(selected.id)}
               onRestoreRevision={(revisionId) => void handleRestoreRevision(revisionId)}
+              onExport={() => void handleExportHistory(selected.id)}
             />
           )}
 
@@ -572,7 +625,29 @@ export default function App(): JSX.Element {
       {toast && (
         <div className="toast" role="status">
           <CheckCircle2 size={18} />
-          <span>{toast}</span>
+          <span>{toast.message}</span>
+          {toast.folder && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                if (toast.folder) void window.vet.openPath(toast.folder)
+              }}
+            >
+              Abrir carpeta
+            </button>
+          )}
+          {toast.file && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                if (toast.file) void window.vet.openPath(toast.file)
+              }}
+            >
+              Abrir DOCX
+            </button>
+          )}
         </div>
       )}
     </div>

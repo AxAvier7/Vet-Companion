@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import JSZip from 'jszip'
 import { AppDatabase } from '../src/main/database'
+import { exportHistoriesDocx, exportHistoryDocx } from '../src/main/export/docx'
 import { importDocuments } from '../src/main/import/importer'
 import {
   archiveHistory,
@@ -330,6 +332,26 @@ async function main(): Promise<void> {
       `Duplicados: tutor bloqueado=${tutorDuplicateBlocked} | paciente bloqueado=${patientDuplicateBlocked}`
     )
 
+    console.log('\n=== Exportación a DOCX (fase 5) ===')
+    const exportDir = path.join(dataDir, 'exports')
+    const singleExport = await exportHistoryDocx(db, created.history.id, exportDir)
+    const singleFile = singleExport.files[0] ?? ''
+    let exportedXml = ''
+    if (singleFile) {
+      const zip = await JSZip.loadAsync(fs.readFileSync(singleFile))
+      exportedXml = (await zip.file('word/document.xml')?.async('string')) ?? ''
+    }
+    const batchExport = await exportHistoriesDocx(db, { query: 'Tutora Prueba' }, exportDir)
+    const batchFiles = batchExport.files.map((file) => path.basename(file))
+    console.log(
+      `Individual: ${path.basename(singleFile)} | XML=${exportedXml.length} caracteres | ` +
+        `errores=${singleExport.errors.length}`
+    )
+    console.log(
+      `Lote filtrado: ${batchExport.files.length} archivo(s) en ${path.basename(batchExport.folder)} | ` +
+        `errores=${batchExport.errors.length}`
+    )
+
     const failures: string[] = []
     if (report.totalFiles !== 43) failures.push(`Se esperaban 43 DOCX y se encontraron ${report.totalFiles}.`)
     if (report.imported !== 44) failures.push(`Se esperaban 44 historias (43 DOCX + división de un documento) y se importaron ${report.imported}.`)
@@ -422,6 +444,33 @@ async function main(): Promise<void> {
     }
     if (!patientDuplicateBlocked) {
       failures.push('No se bloqueó un paciente duplicado al editar.')
+    }
+    if (singleExport.files.length !== 1 || !fs.existsSync(singleFile)) {
+      failures.push('La exportación individual no generó un archivo DOCX.')
+    }
+    if (!singleFile.toLowerCase().endsWith('.docx')) {
+      failures.push('La exportación individual no usa la extensión .docx.')
+    }
+    if (!path.basename(singleFile).startsWith('TP-CAN-01-26 - Paciente Prueba')) {
+      failures.push('El nombre del DOCX no incluye número de historia y paciente.')
+    }
+    if (!exportedXml.includes('Historia Clínica Veterinaria')) {
+      failures.push('El DOCX exportado no contiene el título de la plantilla.')
+    }
+    if (!exportedXml.includes('Paciente Prueba') || !exportedXml.includes('Tutora Prueba')) {
+      failures.push('El DOCX exportado no contiene los datos del paciente y del tutor.')
+    }
+    if (!exportedXml.includes('Revisión general')) {
+      failures.push('El DOCX exportado no contiene el motivo de consulta.')
+    }
+    if (!exportedXml.includes('8. Seguimiento') || !exportedXml.includes('Seguimiento')) {
+      failures.push('El DOCX exportado no contiene la sección de seguimiento.')
+    }
+    if (batchExport.files.length < 2 || batchExport.errors.length > 0) {
+      failures.push('La exportación filtrada no generó todos los DOCX esperados.')
+    }
+    if (!batchFiles.some((file) => file.toLowerCase().endsWith('.docx'))) {
+      failures.push('La exportación filtrada no generó archivos .docx.')
     }
 
     if (failures.length > 0) {

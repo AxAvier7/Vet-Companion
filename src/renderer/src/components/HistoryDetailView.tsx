@@ -7,6 +7,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardList,
+  Download,
   ExternalLink,
   FileText,
   History,
@@ -42,6 +43,7 @@ interface HistoryDetailViewProps {
   onArchive: (reason: string) => void
   onUnarchive: () => void
   onRestoreRevision: (revisionId: string) => void
+  onExport: () => void
 }
 
 function valueFor(history: HistoryDetail, key: string, type: string): string {
@@ -77,7 +79,8 @@ export function HistoryDetailView({
   onOpenTutor,
   onArchive,
   onUnarchive,
-  onRestoreRevision
+  onRestoreRevision,
+  onExport
 }: HistoryDetailViewProps): JSX.Element {
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [archiveReason, setArchiveReason] = useState('')
@@ -144,6 +147,10 @@ export function HistoryDetailView({
               Abrir original
             </button>
           )}
+          <button className="button button-secondary" onClick={onExport} disabled={busy}>
+            {busy ? <Loader2 className="spin" size={16} /> : <Download size={16} />}
+            Exportar DOCX
+          </button>
           {isArchived ? (
             <button className="button button-primary" onClick={onUnarchive} disabled={busy}>
               {busy ? <Loader2 className="spin" size={16} /> : <ArchiveRestore size={16} />}

@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { AppDatabase } from './database'
 import { resolveAppPaths, type AppPaths } from './paths'
 import { importDocuments } from './import/importer'
+import { exportHistoriesDocx, exportHistoryDocx } from './export/docx'
 import {
   archiveHistory,
   createHistory,
@@ -127,6 +128,14 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('histories:unarchive', (_event, id: string) => {
     return unarchiveHistory(requireDatabase(), id)
+  })
+
+  ipcMain.handle('histories:export-docx', (_event, id: string) => {
+    return exportHistoryDocx(requireDatabase(), id, requirePaths().exportsDir)
+  })
+
+  ipcMain.handle('histories:export-docx-batch', (_event, filters: HistoryFilters) => {
+    return exportHistoriesDocx(requireDatabase(), filters, requirePaths().exportsDir)
   })
 
   ipcMain.handle(

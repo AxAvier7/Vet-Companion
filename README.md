@@ -4,7 +4,7 @@ Aplicación de escritorio para consultar, revisar y crear historias clínicas ve
 
 ## Estado actual
 
-Fases 1, 2, 3 y 4 implementadas:
+Fases 1, 2, 3, 4 y 5 implementadas:
 
 - Base técnica Electron + React + TypeScript + Vite.
 - Importación de los 43 documentos DOCX de `data/`.
@@ -21,6 +21,7 @@ Fases 1, 2, 3 y 4 implementadas:
 - Protección contra duplicados al editar: no se puede renombrar un tutor o paciente hacia una identidad que ya exista.
 - Creación de historias nuevas con número automático `INICIALES-ESPECIE-SECUENCIA-AÑO`, editable, y creación de una consulta nueva desde la ficha del paciente.
 - Control de incidencias de importación y pantalla de revisión.
+- Exportación a DOCX de una historia o de todas las historias filtradas, con el formato de la plantilla clínica y apertura de la carpeta de exportaciones.
 - Copias de seguridad y apertura de la carpeta de datos.
 
 ### Casos especiales ya resueltos en la importación
@@ -60,7 +61,7 @@ La primera vez que se abre la aplicación, si la base está vacía, importa auto
 
 ```bash
 npm run typecheck     # TypeScript de main, preload, renderer y scripts
-npm test              # Pruebas unitarias de normalización, parser y diferencias entre revisiones
+npm test              # Pruebas de normalización, parser, revisiones y generación de DOCX
 npm run import:check  # Importa los 43 DOCX en una base temporal y valida el resultado
 npm run build         # Compila main, preload y renderer
 ```
@@ -78,6 +79,7 @@ npm run build         # Compila main, preload y renderer
 - Revisiones con detalle de cambios y restauración del estado anterior.
 - Archivado, exclusión del listado activo, restauración y bloqueo de edición mientras está archivada.
 - Bloqueo de tutores y pacientes duplicados al editar.
+- Exportación individual y por lote filtrado a DOCX con la plantilla clínica.
 
 La importación está pensada para incorporar documentos nuevos. Si un archivo ya fue importado se omite, de modo que volver a importar nunca sobrescribe historias editadas en la aplicación.
 
@@ -98,7 +100,7 @@ Documentos/VetCompanion/
   vetcompanion.sqlite   # base de datos local
   backups/              # copias de seguridad
   originals/            # copia de los DOCX originales
-  exports/              # reservado para exportaciones futuras
+  exports/              # DOCX generados (individuales y lotes filtrados)
 ```
 
 Se puede cambiar la carpeta con la variable de entorno `VET_DATA_DIR` y la carpeta de documentos de origen con `VET_SOURCE_DIR`.
@@ -145,6 +147,8 @@ src/
       docx.ts                # extracción de párrafos de DOCX
       parser.ts              # interpretación de la plantilla clínica
       importer.ts            # importación, división de documentos e incidencias
+    export/
+      docx.ts                # generación y guardado de DOCX clínicos
     repositories/
       histories.ts           # consultas, edición, creación, revisiones y archivo
   preload/
@@ -173,10 +177,11 @@ scripts/
 - Archivar es un borrado lógico: la historia deja de aparecer en listados y fichas, pero se conserva y puede restaurarse.
 - Al editar, el tutor y el paciente se actualizan como entidades compartidas. Si el nombre nuevo coincide con otra entidad existente se bloquea el guardado para evitar fusiones silenciosas.
 - La restauración de una revisión también restaura el estado de las incidencias de importación guardado en ese momento.
+- La exportación a DOCX reproduce la plantilla clínica (Arial 12, viñetas, etiquetas en negrita) e incluye los campos vacíos para conservar la estructura. No incluye datos internos de auditoría, incidencias ni el texto original sin procesar.
+- Los DOCX se guardan en la carpeta local `exports/`. Las exportaciones individuales usan `NÚMERO - PACIENTE.docx`; las filtradas se agrupan en una subcarpeta `lote-AAAAMMDD-HHMMSS`.
 
 ## Pendiente para fases posteriores
 
-- Exportación/generación de DOCX con la plantilla actual.
 - Unión explícita de tutores o pacientes duplicados cuando el usuario lo confirme.
 - Búsqueda avanzada por diagnósticos y tratamientos con índices dedicados.
 - Copias de seguridad programadas y restauración desde la interfaz.

@@ -147,6 +147,12 @@ export interface HistoryDetail extends HistoryListItem {
   updatedAt: string
 }
 
+export interface ExportResult {
+  folder: string
+  files: string[]
+  errors: string[]
+}
+
 export interface ImportReport {
   runId: string
   startedAt: string
@@ -229,6 +235,8 @@ export interface IpcApi {
   restoreHistoryRevision: (historyId: string, revisionId: string) => Promise<SaveResult>
   archiveHistory: (id: string, reason: string) => Promise<HistoryDetail>
   unarchiveHistory: (id: string) => Promise<HistoryDetail>
+  exportHistoryDocx: (id: string) => Promise<ExportResult>
+  exportHistoriesDocx: (filters: HistoryFilters) => Promise<ExportResult>
   nextHistoryNumber: (tutorName: string, species: Species, date: string) => Promise<string>
   getIssues: () => Promise<ImportIssue[]>
   getSettings: () => Promise<AppSettings>

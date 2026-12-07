@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArchiveRestore,
   ChevronRight,
+  Download,
   FileText,
   FilterX,
   FolderUp,
@@ -34,6 +35,7 @@ interface HistoryListProps {
   onImport: () => void
   onOpenImport: () => void
   onUnarchive: (id: string) => void
+  onExport: () => void
 }
 
 const speciesOptions: Species[] = ['Canino', 'Felino', 'Otro', 'Sin especificar']
@@ -50,7 +52,8 @@ export function HistoryList({
   onNew,
   onImport,
   onOpenImport,
-  onUnarchive
+  onUnarchive,
+  onExport
 }: HistoryListProps): JSX.Element {
   const hasFilters = Boolean(
     filters.query ||
@@ -293,11 +296,23 @@ export function HistoryList({
               ? 'historia encontrada'
               : 'historias encontradas'}
         </div>
-        <span>
-          {filters.archived
-            ? 'Las historias archivadas no aparecen en las fichas ni en los recuentos'
-            : 'Ordenadas por fecha de registro, de más reciente a más antigua'}
-        </span>
+        <div className="results-actions">
+          <span>
+            {filters.archived
+              ? 'Las historias archivadas no aparecen en las fichas ni en los recuentos'
+              : 'Ordenadas por fecha de registro, de más reciente a más antigua'}
+          </span>
+          <button
+            type="button"
+            className="button button-secondary button-small"
+            onClick={onExport}
+            disabled={busy || histories.length === 0}
+            title="Exportar a DOCX las historias que cumplen los filtros actuales"
+          >
+            {busy ? <Loader2 className="spin" size={15} /> : <Download size={15} />}
+            Exportar filtradas ({histories.length})
+          </button>
+        </div>
       </div>
 
       {histories.length === 0 ? (

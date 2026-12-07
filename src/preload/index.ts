@@ -15,6 +15,8 @@ const api: IpcApi = {
     ipcRenderer.invoke('histories:restore-revision', historyId, revisionId),
   archiveHistory: (id, reason) => ipcRenderer.invoke('histories:archive', id, reason),
   unarchiveHistory: (id) => ipcRenderer.invoke('histories:unarchive', id),
+  exportHistoryDocx: (id) => ipcRenderer.invoke('histories:export-docx', id),
+  exportHistoriesDocx: (filters) => ipcRenderer.invoke('histories:export-docx-batch', filters),
   nextHistoryNumber: (tutorName, species, date) =>
     ipcRenderer.invoke('histories:next-number', tutorName, species, date),
   getIssues: () => ipcRenderer.invoke('import:issues'),
